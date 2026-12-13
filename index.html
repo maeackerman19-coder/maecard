@@ -229,7 +229,13 @@
 
         @media (max-width: 768px) {
             body { padding: 20px 12px; }
-            .profile-card { padding: 30px 20px; }
+            .profile-card {
+                padding: 30px 20px;
+                background: rgba(255, 255, 255, 0.94);
+                backdrop-filter: none;
+                -webkit-backdrop-filter: none;
+                animation: none;
+            }
             .profile-title { font-size: 1.8rem; }
             .mae-character { 
                 position: relative;
@@ -240,6 +246,8 @@
                 margin: 0 auto 10px auto;
                 z-index: 5;
                 order: -1;
+                filter: none;
+                will-change: auto;
             }
         }
     </style>
@@ -307,6 +315,7 @@
         // ==========================================
         const video = document.getElementById('mae-video');
         const maeCanvas = document.getElementById('mae-canvas');
+        const isMobileView = () => window.innerWidth <= 768;
 
         let videoWidth = 1280;
         let videoHeight = 720;
@@ -317,9 +326,14 @@
             if (video.videoWidth > 0 && video.videoHeight > 0) {
                 videoWidth = video.videoWidth;
                 videoHeight = video.videoHeight;
-                if (maeCanvas.width !== videoWidth || maeCanvas.height !== videoHeight) {
-                    maeCanvas.width = videoWidth;
-                    maeCanvas.height = videoHeight;
+                // En móvil (200px alto) reduce carga GPU manteniendo ~2x de nitidez
+                const maxW = isMobileView() ? 720 : videoWidth;
+                const scale = Math.min(1, maxW / videoWidth);
+                const targetW = Math.round(videoWidth * scale);
+                const targetH = Math.round(videoHeight * scale);
+                if (maeCanvas.width !== targetW || maeCanvas.height !== targetH) {
+                    maeCanvas.width = targetW;
+                    maeCanvas.height = targetH;
                 }
             }
         }
@@ -328,26 +342,31 @@
             if (boundsDetected || video.readyState < 2 || !video.videoWidth) return;
             boundsDetected = true;
             try {
+                const probeW = Math.min(640, videoWidth);
+                const probeH = Math.round(videoHeight * (probeW / videoWidth));
+                const scaleY = videoHeight / probeH;
+                const scaleX = videoWidth / probeW;
+
                 const probeCanvas = document.createElement('canvas');
-                probeCanvas.width = videoWidth;
-                probeCanvas.height = videoHeight;
+                probeCanvas.width = probeW;
+                probeCanvas.height = probeH;
                 const probeCtx = probeCanvas.getContext('2d', { willReadFrequently: true });
-                probeCtx.drawImage(video, 0, 0, videoWidth, videoHeight);
-                const imgData = probeCtx.getImageData(0, 0, videoWidth, videoHeight).data;
+                probeCtx.drawImage(video, 0, 0, probeW, probeH);
+                const imgData = probeCtx.getImageData(0, 0, probeW, probeH).data;
 
                 const isGreenBg = (r, g, b) => g > 120 && (g - Math.max(r, b)) > 45;
                 const isDarkBorder = (r, g, b) => r < 65 && g < 110 && b < 65;
 
                 // Detecta franja negra superior (y transición oscura) hasta encontrar verde limpio
-                const maxScanY = Math.min(48, Math.floor(videoHeight * 0.08));
-                const stepX = Math.max(1, Math.floor(videoWidth / 40));
+                const maxScanY = Math.min(28, Math.floor(probeH * 0.08));
+                const stepX = Math.max(1, Math.floor(probeW / 32));
                 let detectedTop = 0;
                 for (let y = 0; y < maxScanY; y++) {
                     let greenCount = 0;
                     let darkCount = 0;
                     let total = 0;
-                    for (let x = Math.floor(videoWidth * 0.05); x < videoWidth * 0.95; x += stepX) {
-                        const idx = (y * videoWidth + x) * 4;
+                    for (let x = Math.floor(probeW * 0.05); x < probeW * 0.95; x += stepX) {
+                        const idx = (y * probeW + x) * 4;
                         const r = imgData[idx], g = imgData[idx + 1], b = imgData[idx + 2];
                         if (isGreenBg(r, g, b)) greenCount++;
                         if (isDarkBorder(r, g, b)) darkCount++;
@@ -359,48 +378,48 @@
                         break;
                     }
                 }
-                cropBounds.top = Math.max(8, detectedTop + 4);
+                cropBounds.top = Math.max(8, Math.ceil(detectedTop * scaleY) + 4);
 
                 // Detecta bordes negros puros en inferior, izquierda y derecha (sin recortar el personaje)
                 let detectedBottom = 0;
-                for (let y = videoHeight - 1; y >= videoHeight - 16; y--) {
+                for (let y = probeH - 1; y >= probeH - 10; y--) {
                     let nearBlack = 0, total = 0;
-                    for (let x = Math.floor(videoWidth * 0.05); x < videoWidth * 0.95; x += stepX) {
-                        const idx = (y * videoWidth + x) * 4;
+                    for (let x = Math.floor(probeW * 0.05); x < probeW * 0.95; x += stepX) {
+                        const idx = (y * probeW + x) * 4;
                         if (imgData[idx] < 30 && imgData[idx + 1] < 30 && imgData[idx + 2] < 30) nearBlack++;
                         total++;
                     }
-                    if (nearBlack / total > 0.75) detectedBottom = videoHeight - y;
+                    if (nearBlack / total > 0.75) detectedBottom = probeH - y;
                     else break;
                 }
-                cropBounds.bottom = Math.max(2, detectedBottom + 2);
+                cropBounds.bottom = Math.max(2, Math.ceil(detectedBottom * scaleY) + 2);
 
-                const stepY = Math.max(1, Math.floor(videoHeight / 40));
+                const stepY = Math.max(1, Math.floor(probeH / 32));
                 let detectedLeft = 0;
-                for (let x = 0; x < 16; x++) {
+                for (let x = 0; x < 10; x++) {
                     let nearBlack = 0, total = 0;
-                    for (let y = Math.floor(videoHeight * 0.05); y < videoHeight * 0.95; y += stepY) {
-                        const idx = (y * videoWidth + x) * 4;
+                    for (let y = Math.floor(probeH * 0.05); y < probeH * 0.95; y += stepY) {
+                        const idx = (y * probeW + x) * 4;
                         if (imgData[idx] < 30 && imgData[idx + 1] < 30 && imgData[idx + 2] < 30) nearBlack++;
                         total++;
                     }
                     if (nearBlack / total > 0.75) detectedLeft = x + 1;
                     else break;
                 }
-                cropBounds.left = Math.max(2, detectedLeft + 2);
+                cropBounds.left = Math.max(2, Math.ceil(detectedLeft * scaleX) + 2);
 
                 let detectedRight = 0;
-                for (let x = videoWidth - 1; x >= videoWidth - 16; x--) {
+                for (let x = probeW - 1; x >= probeW - 10; x--) {
                     let nearBlack = 0, total = 0;
-                    for (let y = Math.floor(videoHeight * 0.05); y < videoHeight * 0.95; y += stepY) {
-                        const idx = (y * videoWidth + x) * 4;
+                    for (let y = Math.floor(probeH * 0.05); y < probeH * 0.95; y += stepY) {
+                        const idx = (y * probeW + x) * 4;
                         if (imgData[idx] < 30 && imgData[idx + 1] < 30 && imgData[idx + 2] < 30) nearBlack++;
                         total++;
                     }
-                    if (nearBlack / total > 0.75) detectedRight = videoWidth - x;
+                    if (nearBlack / total > 0.75) detectedRight = probeW - x;
                     else break;
                 }
-                cropBounds.right = Math.max(2, detectedRight + 2);
+                cropBounds.right = Math.max(2, Math.ceil(detectedRight * scaleX) + 2);
             } catch (e) {
                 // Mantiene recorte seguro por defecto si el navegador restringe lectura de píxeles
             }
@@ -410,7 +429,10 @@
             const gl = maeCanvas.getContext('webgl', {
                 alpha: true,
                 premultipliedAlpha: true,
-                antialias: true
+                antialias: false,
+                depth: false,
+                stencil: false,
+                powerPreference: 'high-performance'
             });
             if (!gl) return null;
 
@@ -423,44 +445,44 @@
                 }
             `;
 
+            const mobileShader = isMobileView();
+            const sampleBlock = mobileShader
+                ? `float key = computeKey(c);`
+                : `
+                    float k0 = computeKey(c);
+                    float k1 = computeKey(texture2D(u_tex, v_uv + vec2(u_texel.x * 0.65, 0.0)).rgb);
+                    float k2 = computeKey(texture2D(u_tex, v_uv - vec2(u_texel.x * 0.65, 0.0)).rgb);
+                    float k3 = computeKey(texture2D(u_tex, v_uv + vec2(0.0, u_texel.y * 0.65)).rgb);
+                    float k4 = computeKey(texture2D(u_tex, v_uv - vec2(0.0, u_texel.y * 0.65)).rgb);
+                    float key = k0 * 0.5 + (k1 + k2 + k3 + k4) * 0.125;
+                `;
+
             const fsSource = `
-                precision highp float;
+                precision mediump float;
                 uniform sampler2D u_tex;
-                uniform vec2 u_size;
-                uniform vec4 u_crop; // left, top, right, bottom in pixels
+                uniform vec2 u_texel;
+                uniform vec4 u_cropUV; // left, top, 1-right, 1-bottom
                 varying vec2 v_uv;
 
                 float computeKey(vec3 c) {
                     float maxRB = max(c.r, c.b);
                     float excess = c.g - maxRB;
                     float ratio = c.g / (maxRB + 0.05);
-                    // Verde neón del fondo + bordes con derrame verde; protege ojos y tonos suaves
                     float excessKey = smoothstep(0.16, 0.40, excess);
                     float ratioKey = smoothstep(1.38, 1.85, ratio);
                     return excessKey * ratioKey;
                 }
 
                 void main() {
-                    vec2 px = v_uv * u_size;
-                    if (px.x < u_crop.x || px.y < u_crop.y || px.x > (u_size.x - u_crop.z) || px.y > (u_size.y - u_crop.w)) {
+                    if (v_uv.x < u_cropUV.x || v_uv.y < u_cropUV.y || v_uv.x > u_cropUV.z || v_uv.y > u_cropUV.w) {
                         gl_FragColor = vec4(0.0);
                         return;
                     }
 
-                    vec2 texel = 1.0 / u_size;
                     vec3 c = texture2D(u_tex, v_uv).rgb;
-
-                    // Suavizado sub-píxel de bordes (compensa submuestreo 4:2:0 del MP4)
-                    float k0 = computeKey(c);
-                    float k1 = computeKey(texture2D(u_tex, v_uv + vec2(texel.x * 0.65, 0.0)).rgb);
-                    float k2 = computeKey(texture2D(u_tex, v_uv - vec2(texel.x * 0.65, 0.0)).rgb);
-                    float k3 = computeKey(texture2D(u_tex, v_uv + vec2(0.0, texel.y * 0.65)).rgb);
-                    float k4 = computeKey(texture2D(u_tex, v_uv - vec2(0.0, texel.y * 0.65)).rgb);
-
-                    float key = k0 * 0.5 + (k1 + k2 + k3 + k4) * 0.125;
+                    ${sampleBlock}
                     float alpha = clamp(1.0 - key, 0.0, 1.0);
 
-                    // Elimina halo verde solo en píxeles de borde semitransparentes
                     if (alpha > 0.0 && alpha < 0.98) {
                         float maxRB = max(c.r, c.b);
                         float spill = clamp((1.0 - alpha) * 1.15, 0.0, 1.0);
@@ -508,19 +530,23 @@
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
             gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
 
-            const uSizeLoc = gl.getUniformLocation(program, 'u_size');
-            const uCropLoc = gl.getUniformLocation(program, 'u_crop');
+            const uTexelLoc = gl.getUniformLocation(program, 'u_texel');
+            const uCropUVLoc = gl.getUniformLocation(program, 'u_cropUV');
 
             return () => {
                 syncCanvasSize();
                 detectBlackBorders();
                 gl.viewport(0, 0, maeCanvas.width, maeCanvas.height);
-                gl.clearColor(0, 0, 0, 0);
-                gl.clear(gl.COLOR_BUFFER_BIT);
                 gl.bindTexture(gl.TEXTURE_2D, tex);
                 gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
-                gl.uniform2f(uSizeLoc, maeCanvas.width, maeCanvas.height);
-                gl.uniform4f(uCropLoc, cropBounds.left, cropBounds.top, cropBounds.right, cropBounds.bottom);
+                gl.uniform2f(uTexelLoc, 1 / videoWidth, 1 / videoHeight);
+                gl.uniform4f(
+                    uCropUVLoc,
+                    cropBounds.left / videoWidth,
+                    cropBounds.top / videoHeight,
+                    1 - cropBounds.right / videoWidth,
+                    1 - cropBounds.bottom / videoHeight
+                );
                 gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
             };
         }
@@ -535,15 +561,19 @@
                 detectBlackBorders();
                 const w = maeCanvas.width;
                 const h = maeCanvas.height;
+                const cLeft = Math.round(cropBounds.left * (w / videoWidth));
+                const cTop = Math.round(cropBounds.top * (h / videoHeight));
+                const cRight = Math.round(cropBounds.right * (w / videoWidth));
+                const cBottom = Math.round(cropBounds.bottom * (h / videoHeight));
                 maeCtx.drawImage(video, 0, 0, w, h);
                 const frame = maeCtx.getImageData(0, 0, w, h);
                 const data = frame.data;
 
                 for (let y = 0; y < h; y++) {
-                    const outY = y < cropBounds.top || y >= h - cropBounds.bottom;
+                    const outY = y < cTop || y >= h - cBottom;
                     for (let x = 0; x < w; x++) {
                         const i = (y * w + x) * 4;
-                        if (outY || x < cropBounds.left || x >= w - cropBounds.right) {
+                        if (outY || x < cLeft || x >= w - cRight) {
                             data[i + 3] = 0;
                             continue;
                         }
@@ -571,27 +601,47 @@
         const renderFrame = initWebGLChromaKey() || init2DChromaKey();
         syncCanvasSize();
         video.addEventListener('loadedmetadata', syncCanvasSize);
-        video.addEventListener('loadeddata', syncCanvasSize);
+        video.addEventListener('loadeddata', () => {
+            syncCanvasSize();
+            try { renderFrame(); } catch (_) {}
+        });
+        window.addEventListener('resize', syncCanvasSize);
 
-        function renderLoop() {
-            if (video.readyState >= 2) {
-                try {
-                    renderFrame();
-                } catch (e) {
-                    // Si falla el acceso a píxeles (ej. file:// estricto), muestra el video directamente
-                    maeCanvas.style.display = 'none';
-                    video.style.display = 'block';
-                    video.className = 'mae-character';
-                    return;
-                }
+        let fallbackToVideo = false;
+        let lastVideoTime = -1;
+
+        function drawSafe() {
+            if (fallbackToVideo || document.hidden || video.readyState < 2) return;
+            try {
+                renderFrame();
+            } catch (e) {
+                fallbackToVideo = true;
+                maeCanvas.style.display = 'none';
+                video.style.display = 'block';
+                video.className = 'mae-character';
             }
+        }
+
+        if ('requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+            const onVideoFrame = () => {
+                drawSafe();
+                if (!fallbackToVideo) video.requestVideoFrameCallback(onVideoFrame);
+            };
+            video.requestVideoFrameCallback(onVideoFrame);
+        } else {
+            const renderLoop = () => {
+                if (video.currentTime !== lastVideoTime) {
+                    lastVideoTime = video.currentTime;
+                    drawSafe();
+                }
+                if (!fallbackToVideo) requestAnimationFrame(renderLoop);
+            };
             requestAnimationFrame(renderLoop);
         }
 
         video.play().catch(() => {
             window.addEventListener('click', () => video.play(), { once: true });
         });
-        requestAnimationFrame(renderLoop);
 
         // ==========================================
         // 2. PARTÍCULAS Y ESTRELLAS (PALETA LILA/DORADO)
@@ -602,6 +652,15 @@
         let particles = [];
         const colors = ['#d8b4fe', '#a855f7', '#ffffff', '#fbbf24']; 
         let lastTime = performance.now();
+        let fxAnimating = false;
+
+        function startFxLoop() {
+            if (!fxAnimating) {
+                fxAnimating = true;
+                lastTime = performance.now();
+                requestAnimationFrame(animate);
+            }
+        }
 
         function resizeCanvas() {
             canvas.width = window.innerWidth;
@@ -616,6 +675,7 @@
         resizeCanvas();
 
         window.addEventListener('mousemove', function(e) {
+            if (isMobileView()) return;
             if (particles.length < 150) { 
                 for(let i = 0; i < 2; i++) {
                     particles.push({
@@ -629,11 +689,12 @@
                         alpha: 1
                     });
                 }
+                startFxLoop();
             }
         });
 
         window.addEventListener('click', function(e) {
-            const starCount = 25; 
+            const starCount = isMobileView() ? 14 : 25; 
             for(let i = 0; i < starCount; i++) {
                 let angle = (Math.PI * 2 / starCount) * i + (Math.random() - 0.3);
                 let speed = Math.random() * 4 + 2;
@@ -652,6 +713,7 @@
                     rotSpeed: (Math.random() - 0.5) * 0.15
                 });
             }
+            startFxLoop();
         });
 
         function drawStar(ctx, cx, cy, spikes, outerRadius, innerRadius, color) {
@@ -691,6 +753,7 @@
                 ctx.stroke();
             }
 
+            const useShadow = !isMobileView();
             particles = particles.filter(p => {
                 p.x += p.vx * dt;
                 p.y += p.vy * dt;
@@ -707,8 +770,10 @@
 
                 ctx.save();
                 ctx.globalAlpha = p.alpha;
-                ctx.shadowBlur = 8; 
-                ctx.shadowColor = p.color;
+                if (useShadow) {
+                    ctx.shadowBlur = 8; 
+                    ctx.shadowColor = p.color;
+                }
 
                 if (p.type === 'star') {
                     ctx.translate(p.x, p.y);
@@ -724,10 +789,12 @@
                 return true;
             });
 
-            requestAnimationFrame(animate);
+            if (particles.length > 0) {
+                requestAnimationFrame(animate);
+            } else {
+                fxAnimating = false;
+            }
         }
-
-        requestAnimationFrame(animate);
     </script>
 
 </body>
