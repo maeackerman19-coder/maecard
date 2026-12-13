@@ -104,9 +104,9 @@
             left: 0;
             width: 2px;
             height: 2px;
-            opacity: 0.005;
+            opacity: 0.01;
             pointer-events: none;
-            z-index: -10;
+            z-index: 1;
             /* No usar display:none: Chrome móvil ralentiza/traba el decodificador de video */
         }
 
@@ -237,7 +237,8 @@
 
         @media (max-width: 768px) {
             body { padding: 20px 12px; }
-            .pixel { box-shadow: none; }
+            #fx-canvas { will-change: auto; }
+            .pixel-bg { display: none; }
             .profile-card {
                 padding: 30px 20px;
                 background: rgba(255, 255, 255, 0.94);
@@ -335,8 +336,8 @@
             if (video.videoWidth > 0 && video.videoHeight > 0) {
                 videoWidth = video.videoWidth;
                 videoHeight = video.videoHeight;
-                // En móvil (200px alto) reduce carga GPU manteniendo ~2x de nitidez
-                const maxW = isMobileView() ? 720 : videoWidth;
+                // En móvil (200px alto) reduce carga GPU manteniendo nitidez (1.44x sobre CSS)
+                const maxW = isMobileView() ? 512 : videoWidth;
                 const scale = Math.min(1, maxW / videoWidth);
                 const targetW = Math.round(videoWidth * scale);
                 const targetH = Math.round(videoHeight * scale);
